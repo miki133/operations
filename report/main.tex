@@ -1,0 +1,500 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,longtable,multirow}
+\usepackage{graphicx,subcaption,float}
+\usepackage{xcolor,listings,enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\graphicspath{{../results/}}
+\setlist{itemsep=1pt,topsep=3pt}
+\lstset{basicstyle=\ttfamily\scriptsize,breaklines=true,columns=fullflexible,frame=single,
+        backgroundcolor=\color{black!3}}
+\newcommand{\Dmax}{D_{\max}}
+\newcommand{\mps}{\mathit{mps}}
+\newcommand{\dst}{\mathit{dst}}
+
+\title{Reproducing the Flexible Combined Arrival--Departure Scheduler (CADS):\\
+       Implementation, Verification, Validation and Sensitivity Analysis}
+\author{Operations Optimisation --- Group assignment\\[2pt]
+        \small Group members: \textit{Name 1, Name 2, Name 3}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+We reproduce the mixed-integer linear programme (MILP) of Xia et al.~\cite{xia2026}, which schedules arrivals
+and departures on one or more runways and covers single-runway, independent-runway and correlated-runway
+operation through parameter settings only. The model is implemented in Python, written to named LP files and
+solved with Gurobi and HiGHS. Twenty hand-checked verification cases, together with an independent schedule
+checker, confirm that every constraint group behaves as intended. They also expose two flaws in the published
+formulation: (i) the separation constraints as printed only separate aircraft in \emph{adjacent} sequence
+positions, which allows two aircraft to land 0\,s apart on the same runway; and (ii) the constant
+$\Dmax=172$\,s is smaller than the largest separation in the paper's own table (174\,s), which adds spurious
+delay on multi-runway systems. After calibrating three inputs that the paper does not state unambiguously, our
+implementation reproduces every published CADS optimum for the paper's instance~5 that we have solved so far
+exactly. A sensitivity analysis on generated single-runway instances shows that CADS reduces total delay by
+12--23\% compared with FCFS. The gain grows with the allowed position shift, with diminishing returns, and is
+largest at moderate traffic density; solve time grows by a factor of 3 to 7 per extra position of shift.
+\textcolor{red}{[Remaining sweeps and validation runs pending.]}
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{Introduction}
+%=====================================================================
+The runway is the bottleneck of most busy airports. Because adding runways is expensive and slow, better
+sequencing of the existing capacity is an attractive alternative. Arrivals and departures share runways, and
+consecutive aircraft must be separated in time to avoid wake turbulence. The required separation depends on the
+weight classes of both aircraft and on whether each one is landing or taking off. The order of the aircraft
+therefore changes the capacity of the runway: a \emph{first-come, first-served} (FCFS) order is simple, but
+it is rarely the best one.
+
+Xia et al.~\cite{xia2026} propose CADS (\emph{Combined Arrival--Departure Scheduler}), a MILP that sequences
+arrivals and departures together and assigns them to runways. Its main claim is \emph{flexibility}: the same
+formulation covers the three common runway operation modes by changing parameters only.
+\begin{itemize}
+  \item \textbf{Single runway:} one runway handles all traffic.
+  \item \textbf{Independent runways:} parallel runways far enough apart to operate without interaction.
+  \item \textbf{Correlated runways:} closely spaced parallel runways, where aircraft on neighbouring runways
+        need an extra \emph{staggered} separation.
+\end{itemize}
+A second variant, CADS-II, adds a term to the objective that discourages moving departures away from their
+planned runway when the extra taxi time outweighs the delay saved.
+
+The goal of this assignment is to reproduce this model and to test it. We
+(i) describe the formulation in our own words (Section~\ref{sec:model}),
+(ii) implement it (Section~\ref{sec:impl}),
+(iii) verify each constraint group with small hand-checked cases (Section~\ref{sec:verif}),
+(iv) validate the implementation against the paper's published results (Section~\ref{sec:valid}),
+(v) analyse the sensitivity of the solution to the main parameters (Section~\ref{sec:sens}), and
+(vi) draw conclusions about the usability and limitations of the model (Section~\ref{sec:concl}).
+All code, input data and results are in the project repository; every number in this report can be
+regenerated with the scripts in \texttt{experiments/}.
+
+%=====================================================================
+\section{Problem description}\label{sec:problem}
+%=====================================================================
+A set of arriving and departing aircraft must be scheduled on the runways of one airport. Each arrival
+$f$ has an estimated time of arrival (ETA) and each departure an estimated time of departure (ETD); we write
+$E_f$ for either. An aircraft may not operate before $E_f$ and may be delayed by at most $Del_a$ (arrivals) or
+$Del_d$ (departures). Each aircraft belongs to a wake class: Small (S), Medium (M), Large (L) or Heavy (H).
+
+\paragraph{Wake separation.} If aircraft $i$ follows aircraft $j$ on the \emph{same} runway, then $i$ must
+operate at least $d_{ij}$ seconds after $j$. The value depends on the operation types (A/D) and wake classes of
+both aircraft (Table~1 of~\cite{xia2026}; reproduced in \texttt{data/separation.xlsx}). For example, a Small
+arrival behind a Heavy arrival needs 174\,s, but a Heavy arrival behind a Small arrival only 69\,s. Reordering
+can therefore save a lot of time.
+
+\paragraph{Staggered separation.} On correlated runways, $i$ must also operate at least $\dst_{ij}$ seconds after
+an aircraft $j$ on the \emph{other} runway. Independent runways have $\dst_{ij}=0$.
+
+\paragraph{Position shifts.} Controllers dislike large changes to the FCFS order. The parameter $\mps$ limits how
+many positions an aircraft may move away from its FCFS position.
+
+\paragraph{Objective.} CADS minimises the total delay $\sum_f (\text{scheduled time}_f - E_f)$. CADS-II
+additionally rewards departures that stay on their planned runway, in proportion to the extra taxi-out time that
+switching would cause.
+
+%=====================================================================
+\section{Mathematical model}\label{sec:model}
+%=====================================================================
+The formulation is a \emph{position-slot} model. The sequence has $N=N_a+N_d$ slots and every aircraft is
+assigned to exactly one slot and one runway. Slot $p$ has a time $t_p$, and the slot order is the order of
+operations over the whole airport. We present the model as we implemented it; the places where we had to
+interpret the paper are listed in Section~\ref{sec:interp}. Equation numbers in brackets, e.g.\ (14), refer
+to~\cite{xia2026}.
+
+\subsection{Sets, parameters and decision variables}
+\begin{center}\small
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+\multicolumn{2}{l}{\textbf{Sets}}\\
+$F = F_a \cup F_d$ & aircraft: arrivals $F_a$ and departures $F_d$; $N_a=|F_a|$, $N_d=|F_d|$, $N=N_a+N_d$\\
+$P=\{1,\dots,N\}$ & sequence positions (slots)\\
+$R$; $R_a, R_d \subseteq R$ & runways; runways open to arrivals / departures\\
+\midrule
+\multicolumn{2}{l}{\textbf{Parameters}}\\
+$E_f$ & ETA (if $f\in F_a$) or ETD (if $f\in F_d$) [s]\\
+$Del_f$ & maximum delay: $Del_a$ for arrivals, $Del_d$ for departures [s]\\
+$d_{ij}$ & minimum wake separation, $i$ following $j$ on the same runway [s]\\
+$\dst_{ij}$ & minimum staggered separation, $i$ following $j$ on a different runway [s]\\
+$\Dmax$ & ``maximum wake separation'', used to switch off separation terms [s]\\
+$\pi_f$ & FCFS position of $f$ (rank of $E_f$)\\
+$\mps$ & maximum position shift\\
+$\mathit{Int}\Psi_{f,r}$ & 1 if departure $f$ is planned on runway $r$ (CADS-II)\\
+$W_{i,f,r}$, $\alpha_i$ & taxi-out cost for departure $f$ of moving from runway $r$ to $i$; weights with $\sum\alpha_i=1$ (CADS-II)\\
+\midrule
+\multicolumn{2}{l}{\textbf{Decision variables}}\\
+$y_{f,p}\in\{0,1\}$ & 1 if aircraft $f$ occupies slot $p$ (the paper's $ya_{f,p}$ for arrivals, $yd_{f,p}$ for departures)\\
+$\Psi_{f,r}\in\{0,1\}$ & 1 if aircraft $f$ uses runway $r$ (the paper's $\Psi a_{f,r}$ / $\Psi d_{f,r}$)\\
+$t_p\ge 0$ & scheduled time of slot $p$ [s]\\
+\bottomrule
+\end{tabularx}
+\end{center}
+To keep the notation compact we write $y_{f,p}$ and $\Psi_{f,r}$ for both arrivals and departures; the operation
+type follows from $f$. In the code and LP files the variables keep the paper's names
+(\texttt{ya\_A1\_p3}, \texttt{psid\_D2\_R04}, \texttt{t\_p5}, \dots).
+
+\subsection{Objective}
+CADS minimises the total runway delay, i.e.\ the sum over all slots of the slot time minus the estimated time
+of the aircraft in that slot (Eq.~2):
+\begin{equation}\label{eq:obj}
+\min \; Z_{\text{CADS}} = \sum_{p\in P}\Big(t_p - \sum_{f\in F} y_{f,p}\,E_f\Big).
+\end{equation}
+CADS-II (Eq.~3) subtracts a reward for every departure that stays on its planned runway. The reward equals the
+weighted taxi-out cost of the alternatives, so a departure is moved only when the delay saved exceeds the taxi
+time lost:
+\begin{equation}\label{eq:obj2}
+\min \; Z_{\text{CADS-II}} = Z_{\text{CADS}}
+ - \omega\sum_{f\in F_d}\sum_{r\in R_d}\Psi_{f,r}\,\mathit{Int}\Psi_{f,r}\sum_{i\in R_d\setminus\{r\}}\alpha_i W_{i,f,r},
+\end{equation}
+\begin{equation}\label{eq:taxi}
+W_{i,f,r}=\max\{0,\;U_{f,i}-U_{f,r}-\mathit{MaxSOBT}\}.
+\end{equation}
+Here $U_{f,r}$ is the unimpeded taxi-out time (UTXOT) of $f$ to runway $r$, and $\mathit{MaxSOBT}$ is the
+part of the extra taxi time that an earlier off-block time can absorb. The factor $\omega$ (1 in the paper)
+is our addition for the sensitivity analysis.
+
+\subsection{Constraints}
+\paragraph{Assignment.} All arrivals and all departures are scheduled (Eqs.~4--5); each aircraft gets exactly one
+slot and each slot holds exactly one aircraft (Eqs.~6--7); each aircraft is assigned exactly one runway
+(Eqs.~8--9):
+\begin{align}
+&\textstyle\sum_{p}\sum_{f\in F_a} y_{f,p} = N_a, \qquad \sum_{p}\sum_{f\in F_d} y_{f,p} = N_d, \label{eq:count}\\
+&\textstyle\sum_{p\in P} y_{f,p} = 1 \quad \forall f\in F, \qquad \sum_{f\in F} y_{f,p} = 1 \quad \forall p\in P, \label{eq:assign}\\
+&\textstyle\sum_{r\in R}\Psi_{f,r} = \sum_{p\in P} y_{f,p} \quad \forall f\in F. \label{eq:rwy}
+\end{align}
+\paragraph{Runway use (Eq.~10).} A runway can be closed to arrivals or departures, which is how runway layouts
+such as ``departures only'' are modelled:
+\begin{equation}\label{eq:closed}
+\textstyle\sum_{f\in F_a}\Psi_{f,r} = 0 \;\; \forall r\notin R_a, \qquad \sum_{f\in F_d}\Psi_{f,r} = 0 \;\; \forall r\notin R_d.
+\end{equation}
+\paragraph{Time windows (Eqs.~11--12).} The aircraft in slot $p$ operates no earlier than its estimated time
+and no later than its estimated time plus the maximum delay:
+\begin{equation}\label{eq:window}
+t_p \ge \textstyle\sum_{f} y_{f,p}E_f, \qquad t_p \le \sum_f y_{f,p}(E_f+Del_f) \qquad \forall p\in P.
+\end{equation}
+\paragraph{Maximum position shift (Eq.~13).} Each aircraft stays within $\mps$ positions of its FCFS position:
+\begin{equation}\label{eq:mps}
+\textstyle\sum_{\rho=\max(1,\pi_f-\mps)}^{\min(N,\pi_f+\mps)} y_{f,\rho} = 1 \qquad \forall f\in F.
+\end{equation}
+\paragraph{Wake and staggered separation (Eqs.~14--17).} For every pair of slots $p$ and $q=p-\mu$
+($\mu=1,\dots,p-1$), every ordered pair of distinct aircraft $i,j$ and every ordered pair of distinct runways
+$r\neq r'$:
+\begin{equation}\label{eq:sep}
+t_p \ge t_{q} + \big(y_{i,p}+y_{j,q}-1\big)\big(d_{ij}+\dst_{ij}\big)
+  + \Psi_{i,r}\big(d_{ij}-\dst_{ij}\big) + \Psi_{j,r}\,d_{ij}
+  + \Psi_{j,r'}\big(2d_{ij}+\dst_{ij}-2\Dmax\big) - 2d_{ij}.
+\end{equation}
+The paper writes this as four constraints, one for each combination of operation types (A--A, A--D, D--D,
+D--A); they differ only in which $y$ and $\Psi$ variables appear. In our code they are named
+\texttt{sep\_AA}, \texttt{sep\_AD}, \texttt{sep\_DD} and \texttt{sep\_DA}, where the first letter is the
+leading aircraft $j$.
+
+\paragraph{How the separation constraint works.} Let $s=y_{i,p}+y_{j,q}-1$. Then $s=1$ exactly when $i$ is in
+slot $p$ and $j$ in the earlier slot $q$; otherwise $s\le 0$. Table~\ref{tab:cases} evaluates the right-hand
+side of~\eqref{eq:sep} for $s=1$. Taking the strongest of these bounds over all runway pairs $(r,r')$ gives
+\[
+t_p \ge t_q + d_{ij} \text{ if $i$ and $j$ share a runway,}\qquad
+t_p \ge t_q + \dst_{ij} \text{ if they use different runways,}
+\]
+which is exactly the required separation. One condition is needed: in the case ``$i$ on $r$, $j$ on $r'$''
+the bound $2d_{ij}+\dst_{ij}-2\Dmax$ must not exceed $\dst_{ij}$, i.e.\ $\Dmax\ge d_{ij}$ for all pairs.
+For $s\le 0$ the right-hand side is at most $t_q$, so the constraint is inactive.
+
+\begin{table}[ht]\centering\small
+\caption{Right-hand side of~\eqref{eq:sep} minus $t_q$ when $i$ is in slot $p$ and $j$ in slot $q$ ($s=1$).}
+\label{tab:cases}
+\begin{tabular}{lll}
+\toprule
+Runway of $j$ & Runway of $i$ & Bound on $t_p-t_q$\\
+\midrule
+$r$ & $r$ & $d_{ij}$ \hfill (same runway: wake separation)\\
+$r$ & not $r$ & $\dst_{ij}$ \hfill (different runways: staggered separation)\\
+$r'$ & $r$ & $2d_{ij}+\dst_{ij}-2\Dmax$ \quad ($\le\dst_{ij}$ only if $\Dmax\ge d_{ij}$)\\
+$r'$ & not $r$ & $d_{ij}+2\dst_{ij}-2\Dmax$ \quad ($\le d_{ij}$)\\
+neither & not $r$ & $\dst_{ij}-d_{ij}$ \quad ($\le \dst_{ij}$)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Operation modes.} The mode follows from the parameters, as claimed by the paper. With $|R|=1$ there are
+no runway pairs, and~\eqref{eq:sep} reduces to the single-runway constraint (Eqs.~18--21)
+\begin{equation}\label{eq:single}
+t_p \ge t_q + (y_{i,p}+y_{j,q}-1)\,d_{ij}.
+\end{equation}
+Independent runways are obtained with $\dst_{ij}=0$, and correlated runways with $\dst_{ij}>0$.
+
+\subsection{Interpretation decisions}\label{sec:interp}
+The paper's notation is ambiguous or inconsistent in several places. Table~\ref{tab:interp} lists how we
+resolved each case and why. Decisions D2 and D3 turned out to be real flaws in the formulation; they are
+analysed in Section~\ref{sec:flaws}.
+
+\begin{table}[ht]\centering\small
+\caption{Interpretation decisions.}\label{tab:interp}
+\begin{tabularx}{\textwidth}{lXX}
+\toprule
+ & Paper & Our implementation and reason\\
+\midrule
+D1 & Objective contains $(ya_{f,p}+yd_{f,p})(\mathit{Eta}_f+\mathit{Etd}_f)$ &
+     $y_{f,p}E_f$: an arrival has no ETD, so the product only makes sense term by term.\\
+D2 & Separation indicator uses slot $p-1$, time uses $t_{p-\mu}$ &
+     Indicator uses slot $p-\mu$, so \emph{every} earlier aircraft is separated. The literal reading only
+     separates adjacent slots and is infeasible in practice (Section~\ref{sec:flaws}).\\
+D3 & $\Dmax=172$\,s & 172\,s only to reproduce the paper; otherwise $\Dmax=\max d_{ij}=174$\,s
+     (Section~\ref{sec:flaws}).\\
+D4 & Runway $r-1$ in Eqs.~14--17 & Any other runway $r'\neq r$; identical for two runways and well defined for three.\\
+D5 & $\Psi$ variables of mixed type in Eqs.~14--17 (e.g.\ $\Psi d_{j,r}$ for an arrival $j$) &
+     Each $\Psi$ takes the operation type of its own aircraft (typographical error).\\
+D6 & Garbled index range in Eq.~13 & Window $[\pi_f-\mps,\pi_f+\mps]$ clipped to $[1,N]$; FCFS ties broken by flight id.\\
+D7 & $W=U_{f,r}-U_{f,i}-\mathit{MaxSOBT}$ (Eq.~1) &
+     $W=\max\{0,U_{f,i}-U_{f,r}-\mathit{MaxSOBT}\}$: as printed, staying on a \emph{far} runway would be
+     rewarded. Equal weights $\alpha_i$.\\
+D8 & Separation values of Table~1 & The paper's own timelines (Figs.~5 and~8) use arrival$\to$departure
+     70\,s (Table: 60) and departure$\to$Heavy arrival 90\,s (Table: 99). We use these values for validation
+     and the printed table elsewhere.\\
+D9 & Staggered separation at ZUUU ``58\,s'' & Applies between departures only; Fig.~10a shows
+     arrival--departure pairs on the two runways less than 58\,s apart.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%=====================================================================
+\section{Implementation}\label{sec:impl}
+%=====================================================================
+The model is implemented in Python~3.14. Figure~\ref{fig:flow} shows the data flow.
+\begin{itemize}
+  \item \textbf{Input.} Instances are Excel workbooks with sheets for flights (id, A/D, wake class, $E_f$,
+        planned runway), runways (open to arrivals/departures), scalar parameters and UTXOT values. The paper's
+        instances are generated from the published numbers by the script
+        \texttt{experiments/make\_input\_data.py}.
+  \item \textbf{Model.} \texttt{src/model.py} builds~\eqref{eq:obj}--\eqref{eq:single} in a small
+        solver-independent container that writes a CPLEX-LP text file. Every variable and constraint has a
+        meaningful name. For example, the constraint
+        \begin{center}\texttt{sep\_AA\_p5\_q3\_A2\_A1\_R03\_R04}\end{center}
+        is the A--A separation between $i=$A2 in slot 5 and $j=$A1 in slot 3 for the runway pair (R03, R04).
+        An excerpt of an LP file is given in Appendix~\ref{app:lp}.
+  \item \textbf{Solvers.} The LP file is read by Gurobi~14~\cite{gurobi} or by the open-source solver
+        HiGHS~1.16~\cite{highs}. The free pip version of Gurobi is limited to 2000 variables and 2000
+        constraints; larger models fall back to HiGHS automatically. Writing the model to a file first
+        guarantees that both solvers solve exactly the same model.
+  \item \textbf{Output.} Each run writes the LP file, an Excel workbook (summary, schedule and violations) and
+        optionally a timeline figure.
+  \item \textbf{Checker.} \texttt{src/checks.py} recomputes all time windows, runway closures, position shifts
+        and pairwise separations \emph{directly from the schedule}, without using the MILP. A modelling error
+        therefore shows up as a violation.
+  \item \textbf{Baseline.} \texttt{src/fcfs.py} schedules aircraft in FCFS order on their planned runway, each
+        at the earliest time that respects all separations with earlier aircraft.
+\end{itemize}
+All experiments ran on a laptop with an AMD Ryzen~7~7735HS CPU and 16\,GB RAM.
+
+\begin{figure}[ht]\centering\small
+\setlength{\fboxsep}{4pt}
+\fbox{Excel instance}\,$\rightarrow$\,\fbox{\texttt{data\_io}}\,$\rightarrow$\,\fbox{\texttt{model}: build MILP}%
+\,$\rightarrow$\,\fbox{\texttt{.lp} file}\,$\rightarrow$\\[6pt]
+$\rightarrow$\,\fbox{Gurobi / HiGHS}\,$\rightarrow$%
+\,\fbox{schedule}\,$\rightarrow$\,\fbox{\texttt{checks}}\,$\rightarrow$\,\fbox{Excel + figures}
+\caption{Data flow of one run. The FCFS baseline skips the MILP and goes directly from the instance to the
+schedule.}\label{fig:flow}
+\end{figure}
+
+\paragraph{Exact reduction of the separation constraints.} The number of separation
+constraints~\eqref{eq:sep} grows as $O(N^4|R|^2)$. We only generate the constraints whose indicator can be 1:
+those where slot $p$ lies in the $\mps$ window of $i$ and slot $q$ in the window of $j$. For all other
+combinations $s\le 0$ is forced by~\eqref{eq:mps}, and the constraint is implied by the active ones (the right-hand
+side is at most $t_q$, Section~\ref{sec:model}). The feasible set is therefore unchanged.
+Table~\ref{tab:size} shows the resulting model sizes for the paper's instance~5 (12 aircraft). The models grow
+quickly with $\mps$ and with the number of runways.
+
+\begin{table}[ht]\centering\small
+\caption{Model size for instance 5 (6 arrivals, 6 departures).}\label{tab:size}
+\input{tables/model_size.tex}
+\end{table}
+
+%=====================================================================
+\section{Verification}\label{sec:verif}
+%=====================================================================
+Verification checks that the implementation does what the formulation says. We built 20 small instances,
+each aimed at one constraint group and each with an answer that can be worked out by hand
+(Table~\ref{tab:verif}). A case passes when the solver returns the expected status and objective \emph{and} the
+independent checker finds no violations. Cases marked ``flaw'' are designed to fail: they show what goes wrong
+with the paper's formulation as printed. Unless stated otherwise the cases use the published Table~1 and
+$\Dmax=\max d_{ij}$. All 20 cases pass (\texttt{results/verification/}).
+
+\begin{table}[ht]\centering\scriptsize
+\caption{Verification cases. A = arrival, D = departure; letters in brackets are wake classes; all estimated
+times are 300\,s unless stated otherwise. ``Expected'' is worked out by hand from Table~1 of~\cite{xia2026}.}
+\label{tab:verif}
+\begin{tabularx}{\textwidth}{llXrr}
+\toprule
+Case & Tests & Set-up & Expected & Obtained\\
+\midrule
+V1 & no conflict & A(M) at 300 and 600, 1 runway & 0 & 0\\
+V2 & wake sep.\ \eqref{eq:single} & A(H), A(S), 1 runway, $\mps=1$; FCFS puts H first (174\,s) & 69 & 69\\
+V3 & independent runways & as V2, 2 runways, $\dst=0$ & 0 & 0\\
+V4 & staggered sep. & as V2, 2 runways, $\dst=58$ (better than 69 on one runway) & 58 & 58\\
+V5 & runway closure \eqref{eq:closed} & as V3, R2 closed to arrivals & 69, none on R2 & 69, none\\
+V6 & position shift \eqref{eq:mps} & as V2 with $\mps=0$ (FCFS order forced) & 174 & 174\\
+V7 & max delay \eqref{eq:window} & 4 $\times$ A(H), $Del_a=100$ (needs $3\times103$\,s) & infeasible & infeasible\\
+V8a & non-adjacent sep. & A(H), A(S) on R1, D(M) on departure-only R2 & 69 & 69\\
+V8b & \emph{flaw} D2 & V8a with literal indicator $p-1$ & violation & 0\,s gap H/S\\
+V9 & CADS-II & 2 D(M) planned on R1; switching costs 300\,s taxi $>$ 60\,s delay & 60, 0 moves & 60, 0\\
+V10 & CADS-II & as V9 with equal taxi times ($W=0$) & 0 & 0\\
+V11 & A$\to$D sep. & A(S) then D(M), 1 runway, $\mps=0$ & 60 & 60\\
+V12a & $\Dmax$ & A(H) then A(S), 2 independent runways, $\mps=0$, $\Dmax=174$ & 0 & 0\\
+V12b & \emph{flaw} D3 & V12a with the paper's $\Dmax=172$ & 0 (correct) & 4\\
+V13a & triangle ineq. & A(H) 300, D(M) 301, A(S) 302, 1 runway, $\mps=0$ & 231 & 231\\
+V13b & \emph{flaw} D2 & V13a with literal indicator $p-1$ & violation & 172 $<$ 174\\
+V14a & 3 runways & 3 $\times$ A(H), 3 independent runways & 0 & 0\\
+V14b & 3 runways & as V14a with $\dst=30$ & 90 & 90\\
+V14c & 3 runways & ZUTF layout (dep-only, arr-only, mixed), 2 A + 1 D & 0 & 0\\
+V15 & MaxSOBT & as V9 with $\mathit{MaxSOBT}=250$, so $W=50<60$ & 0, 1 move & 0, 1\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The cases cover every constraint group: assignment (all cases), runway closures (V5, V14c), time windows (V7),
+position shifts (V2, V6), wake separation between all four operation-type pairs (V2, V11, V13a), staggered
+separation (V4, V14b), one to three runways, and both CADS-II mechanisms (taxi cost and MaxSOBT; V9, V10, V15).
+Figure~\ref{fig:v8} shows one case as a timeline.
+
+\begin{figure}[ht]\centering
+\includegraphics[width=0.85\textwidth]{verification/V8a_timeline.png}
+\caption{Verification case V8a. FCFS lands the Heavy first and the Small 174\,s later. CADS lands the Small
+first and the Heavy 69\,s later, while the departure uses the departure-only runway R2.}\label{fig:v8}
+\end{figure}
+
+\subsection{Two flaws in the published formulation}\label{sec:flaws}
+\paragraph{Flaw 1: only adjacent slots are separated.} As printed, Eqs.~14--17 use the indicator
+$y_{i,p}+y_{j,p-1}-1$, which is 1 only when $j$ is in the slot \emph{directly} before $i$. Separation is then
+enforced only between neighbours in the global sequence. Two situations break this.
+\begin{itemize}
+  \item \emph{Multi-runway (V8b).} The global sequence H (R1), D (R2), S (R1) has no adjacent pair on the same
+        runway, so H and S may land at the same time on R1. The literal model returns 0\,s delay; the checker
+        reports a 0\,s gap between the two arrivals, where at least 69\,s is required in either order.
+  \item \emph{Single runway (V13b).} Table~1 does not satisfy the triangle inequality: Heavy arrival
+        $\to$ departure (60\,s) plus departure $\to$ Small arrival (112\,s) is 172\,s, less than the 174\,s needed
+        between the Heavy and the Small. The literal model schedules a 172\,s gap.
+\end{itemize}
+Using the indicator $y_{i,p}+y_{j,p-\mu}-1$ (decision D2) fixes both cases (V8a, V13a). This is consistent with
+the paper's own remark that $\mu$ is introduced to enforce the triangle inequality.
+
+\paragraph{Flaw 2: $\Dmax$ is smaller than the largest separation.} Table~\ref{tab:cases} shows that the
+constraint for ``$j$ on $r'$, $i$ on $r$'' relaxes to $2d_{ij}+\dst_{ij}-2\Dmax$. This is harmless only if
+$\Dmax\ge d_{ij}$. The paper uses $\Dmax=172$\,s, but a Small arrival behind a Heavy arrival needs
+$d_{ij}=174$\,s, which leaves a bound of $2\cdot174-2\cdot172=4$\,s between two aircraft on \emph{independent}
+runways. V12b reproduces this spurious delay; with $\Dmax=174$\,s (V12a) it disappears. The error is small
+here, but it grows with $d_{ij}-\Dmax$ and silently removes optimal solutions. The fix is to set
+$\Dmax=\max_{i,j}d_{ij}$.
+
+%=====================================================================
+\section{Validation}\label{sec:valid}
+%=====================================================================
+The paper reports results for seven instances at three airports and on a single runway (Tables~3--6
+of~\cite{xia2026}). Only instance~5 (6 arrivals, 6 departures) is printed in full: Figures~5, 6 and~8 give its
+estimated times, wake classes and runway plan. We therefore validate on instance~5, with $Del_a=Del_d=500$\,s and
+$\Dmax=172$\,s as in the paper. The four cases are:
+\begin{itemize}
+  \item \textbf{Single runway:} one mixed runway.
+  \item \textbf{ZPPP:} two independent mixed runways (R03, R04).
+  \item \textbf{ZUTF:} three independent runways: R11 departures only, R02 arrivals only, R01 mixed.
+  \item \textbf{ZUUU:} two correlated runways: R02R mixed, R02L departures only, $\dst=58$\,s.
+\end{itemize}
+
+\subsection{Calibration versus validation}
+Three inputs are not stated unambiguously in the paper, so we \emph{fitted} them. The FCFS results are
+therefore calibration, not evidence.
+\begin{enumerate}
+  \item \textbf{Separation values (D8).} With Table~1 as printed, our FCFS schedule does not reproduce Fig.~5
+        (3225\,s instead of 3471\,s). Reading the gaps off the figure shows that 70\,s and 90\,s were used where the table says 60\,s and
+        99\,s. With these values the FCFS timeline of Fig.~5 is reproduced to the second (3471\,s).
+  \item \textbf{ZPPP runway plan.} The departure runways in Fig.~6 are hard to read. We enumerated all
+        $2^{12}$ runway plans; exactly one (and its mirror image) reproduces the FCFS timeline of Fig.~6 (547\,s).
+  \item \textbf{ZUUU staggered separation (D9).} Applying 58\,s to all pairs on different runways gives 1667\,s
+        instead of 825\,s. Applying it between departures only, as Fig.~10a suggests, matches.
+\end{enumerate}
+The validation is that, \emph{with these inputs fixed and no further tuning}, the CADS optimisation reproduces
+the published optima. A wrong constraint would show up as a different optimum, and an optimum \emph{below} the
+published one would indicate a modelling error.
+
+\subsection{Results}
+Table~\ref{tab:valid} compares our results with the paper.
+\begin{itemize}
+  \item \textbf{CADS matches exactly in every case solved so far.} Single runway: 2931, 2891 and 2804\,s for
+        $\mps=2,3,4$. ZPPP: 441\,s and ZUTF: 55\,s (both $\mps=2$). ZUUU: 825, 764 and 764\,s. No case comes out
+        below the published value. \textcolor{red}{[ZPPP and ZUTF with $\mps=3,4$ pending: Gurobi run.]}
+  \item \textbf{Timelines.} Figure~\ref{fig:valid} shows the single-runway timelines. FCFS is identical to
+        Fig.~5 of the paper. The CADS schedule differs from Fig.~5 only in that D2 and D3 swap places, an
+        alternative optimum with the same total delay.
+  \item \textbf{ZUUU is weaker evidence.} The paper does not print ZUUU's flight data (its Fig.~7 is a duplicate
+        of Fig.~5), so we assumed the Fig.~5 data. The paper's ZUUU runway plan is also unknown, which explains
+        the FCFS difference (825 vs 2236\,s). The CADS optimum does not depend on the plan, and it matches, so we
+        call ZUUU ``consistent with the paper''.
+  \item \textbf{CADS-II cannot be compared numerically.} The paper's UTXOT values are only shown as scatter
+        plots, so we used synthetic taxi times. Qualitatively CADS-II behaves as in the paper: it never has less
+        delay than CADS, never moves more departures off their planned runway, and needs less total taxi-out time.
+        At ZPPP, for example, it accepts 520 instead of 441\,s of delay, moves 3 instead of 9 departures, and
+        saves 480\,s of taxi time (4640 vs 5120\,s).
+\end{itemize}
+
+\begin{table}[ht]\centering\small
+\caption{Validation on instance 5: total delay [s]. Runtimes are wall-clock solve times; HiGHS is used when
+the model exceeds the size-limited Gurobi licence.}\label{tab:valid}
+\input{tables/validation.tex}
+\end{table}
+
+\begin{figure}[ht]\centering
+\includegraphics[width=0.8\textwidth]{validation/single_mps2_timeline.png}
+\caption{Instance 5 on a single runway ($\mps=2$): estimated times, FCFS (3471\,s) and CADS (2931\,s). Compare
+with Fig.~5 of~\cite{xia2026}: FCFS is identical; CADS differs only by the swap of D2 and D3 (same total
+delay).}\label{fig:valid}
+\end{figure}
+
+%=====================================================================
+\section{Sensitivity analysis}\label{sec:sens}
+%=====================================================================
+\input{sensitivity_section.tex}
+
+%=====================================================================
+\section{Conclusions}\label{sec:concl}
+%=====================================================================
+\input{conclusions_section.tex}
+
+%=====================================================================
+\begin{thebibliography}{9}
+\bibitem{xia2026} C.~Xia, M.~Hu, H.~Yan, Y.~Wen and C.~Hou, ``Flexible Combined Arrival--Departure Aircraft
+  Scheduling'', \emph{Journal of Aerospace Information Systems}, 23(2):100--118, 2026.
+  \href{https://doi.org/10.2514/1.I011688}{doi:10.2514/1.I011688}.
+\bibitem{gurobi} Gurobi Optimization, LLC, \emph{Gurobi Optimizer Reference Manual}, version 14.0, 2025.
+\bibitem{highs} Q.~Huangfu and J.~A.~J.~Hall, ``Parallelizing the dual revised simplex method'',
+  \emph{Mathematical Programming Computation}, 10(1):119--142, 2018.
+\bibitem{bennell} J.~A.~Bennell, M.~Mesgarpour and C.~N.~Potts, ``Airport runway scheduling'',
+  \emph{Annals of Operations Research}, 204(1):249--270, 2013.
+\bibitem{beasley} J.~E.~Beasley, M.~Krishnamoorthy, Y.~M.~Sharaiha and D.~Abramson, ``Scheduling aircraft
+  landings---the static case'', \emph{Transportation Science}, 34(2):180--197, 2000.
+\end{thebibliography}
+
+\appendix
+%=====================================================================
+\section{Sensitivity results in numbers}\label{app:sens}
+%=====================================================================
+{\small\setlength{\tabcolsep}{4pt}
+\input{tables/sensitivity.tex}}
+
+%=====================================================================
+\section{Excerpt of a generated LP file}\label{app:lp}
+%=====================================================================
+Single-runway instance 5, CADS, $\mps=2$, from the file\\
+\texttt{results/validation/instance5\_single\_CADS\_mps2.lp}.\\
+Long expressions are shortened with ``\dots''.
+\lstinputlisting{tables/lp_excerpt.txt}
+
+\end{document}

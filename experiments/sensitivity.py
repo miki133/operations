@@ -83,19 +83,32 @@ def run_sweep(name, args) -> pd.DataFrame:
     return df
 
 
+def _stats(df, col):
+    """Mean, min and max of `col` over seeds, one row per swept value, columns <method>, <method>_lo/_hi."""
+    g = df.groupby(["value", "method"])[col].agg(["mean", "min", "max"]).unstack("method")
+    out = pd.DataFrame({m: g["mean"][m] for m in g["mean"].columns})
+    for m in g["mean"].columns:
+        out[f"{m}_lo"], out[f"{m}_hi"] = g["min"][m], g["max"][m]
+    return out.reset_index()
+
+
 def _plot(name, label, df):
-    piv = df.pivot_table(index="value", columns="method", values="total_delay", aggfunc="mean").reset_index()
+    piv = _stats(df, "total_delay")
     ms = [m for m in ("FCFS", "CADS", "CADS-II") if m in piv]
-    plot_sweep(piv, "value", ms, OUT / f"{name}_total_delay.png", xlabel=label, ylabel="mean total delay [s]",
-               title=f"Total delay vs {label}")
-    if {"FCFS", "CADS"} <= set(piv.columns):
-        piv["improvement_pct"] = 100 * (piv["FCFS"] - piv["CADS"]) / piv["FCFS"].where(piv["FCFS"] > 0)
-        plot_sweep(piv, "value", ["improvement_pct"], OUT / f"{name}_improvement.png", xlabel=label,
-                   ylabel="CADS improvement over FCFS [%]")
+    plot_sweep(piv, "value", ms, OUT / f"{name}_total_delay.png", xlabel=label,
+               ylabel="total delay [s] (mean, band = min-max over seeds)", title=f"Total delay vs {label}",
+               bands={m: (f"{m}_lo", f"{m}_hi") for m in ms})
+    if {"FCFS", "CADS"} <= set(df.method):
+        w = df.pivot_table(index=["value", "seed"], columns="method", values="total_delay").reset_index()
+        w["impr"] = 100 * (w["FCFS"] - w["CADS"]) / w["FCFS"].where(w["FCFS"] > 0)
+        imp = w.groupby("value")["impr"].agg(["mean", "min", "max"]).reset_index()
+        plot_sweep(imp, "value", ["mean"], OUT / f"{name}_improvement.png", xlabel=label,
+                   ylabel="CADS improvement over FCFS [%]", bands={"mean": ("min", "max")})
     opt = df[df.method != "FCFS"]
-    rt = opt.pivot_table(index="value", columns="method", values="runtime", aggfunc="mean").reset_index()
-    plot_sweep(rt, "value", [c for c in rt.columns if c != "value"], OUT / f"{name}_runtime.png",
-               xlabel=label, ylabel="mean solve time [s]", logy=True)
+    rt = _stats(opt, "runtime")
+    ms = [m for m in ("CADS", "CADS-II") if m in rt]
+    plot_sweep(rt, "value", ms, OUT / f"{name}_runtime.png", xlabel=label, ylabel="solve time [s]",
+               logy=True, bands={m: (f"{m}_lo", f"{m}_hi") for m in ms})
     if name == "max_delay":
         feas = opt.assign(feasible=opt.status.isin(["optimal", "time_limit"]).astype(float))
         fp = feas.pivot_table(index="value", values="feasible", aggfunc="mean").reset_index()

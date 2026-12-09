@@ -75,6 +75,49 @@ CASES = [
     dict(id="V11", what="arrival->departure sep (17): Small arrival then Medium departure same time -> 60 s",
          inst=make("V11", [("A1", "A", "S", 300, "R1"), ("D1", "D", "M", 300, "R1")], mps=0),
          expect=dict(total_delay=60)),
+    # ---- D_max: the inactive-runway term relaxes only if D_max >= max d_ij (Table 1 max = 174 s)
+    dict(id="V12a", what="D_max = max d_ij = 174: Heavy then Small arrival forced (mps=0) on 2 independent "
+                         "runways -> 0 s",
+         inst=make("V12a", [("A1", "A", "H", 300, "R1"), ("A2", "A", "S", 300, "R2")], runways=("R1", "R2"),
+                   mps=0),
+         expect=dict(total_delay=0)),
+    dict(id="V12b", what="same with the paper's D_max = 172 < 174: PAPER FLAW, spurious 2*174 - 2*172 = 4 s delay",
+         inst=make("V12b", [("A1", "A", "H", 300, "R1"), ("A2", "A", "S", 300, "R2")], runways=("R1", "R2"),
+                   mps=0, d_max=172),
+         expect=dict(total_delay=4)),
+    # ---- triangle inequality: Table 1 has H-arr -> dep (60) + dep -> S-arr (112) = 172 < H-arr -> S-arr (174)
+    dict(id="V13a", what="triangle inequality, 1 runway, mps=0: H arr, M dep, S arr -> the S arrival must also be "
+                         "174 s after the H (look-back over mu) -> 0 + 59 + 172 = 231 s",
+         inst=make("V13a", [("A1", "A", "H", 300, "R1"), ("D1", "D", "M", 301, "R1"), ("A2", "A", "S", 302, "R1")],
+                   mps=0),
+         expect=dict(total_delay=231)),
+    dict(id="V13b", what="same with the literal p-1 reading: only adjacent pairs separated -> 229 s, checker must "
+                         "flag H->S gap 172 < 174",
+         inst=make("V13b", [("A1", "A", "H", 300, "R1"), ("D1", "D", "M", 301, "R1"), ("A2", "A", "S", 302, "R1")],
+                   mps=0),
+         indicator="p-1", expect=dict(violations_expected=True)),
+    # ---- three runways: 'r-1' generalised to 'any other runway r2'
+    dict(id="V14a", what="3 independent runways, 3 Heavy arrivals same ETA -> one per runway, 0 s",
+         inst=make("V14a", [(f"A{k}", "A", "H", 300, "R1") for k in range(1, 4)], runways=("R1", "R2", "R3")),
+         expect=dict(total_delay=0)),
+    dict(id="V14b", what="3 correlated runways (dst=30), 3 Heavy arrivals same ETA -> 0 + 30 + 60 = 90 s "
+                         "(beats 103 s same-runway)",
+         inst=make("V14b", [(f"A{k}", "A", "H", 300, "R1") for k in range(1, 4)], runways=("R1", "R2", "R3"),
+                   dst=30.0),
+         expect=dict(total_delay=90)),
+    dict(id="V14c", what="3 runways, R1 dep-only, R2 arr-only, R3 mixed (ZUTF layout): 2 arrivals + 1 departure "
+                         "same time -> A on R2 and R3, D on R1, 0 s",
+         inst=make("V14c", [("A1", "A", "M", 300, "R2"), ("A2", "A", "M", 300, "R2"),
+                            ("D1", "D", "M", 300, "R1")],
+                   runways=("R1", "R2", "R3"), closed_arr=("R1",), closed_dep=("R2",)),
+         expect=dict(total_delay=0, no_arrival_on="R1")),
+    # ---- MaxSOBT in the CADS-II taxi cost W = max(0, UTXOT_new - UTXOT_planned - MaxSOBT)
+    dict(id="V15", what="CADS-II as V9 but MaxSOBT = 250: W = 300 - 250 = 50 < 60 s delay -> one departure "
+                        "switches, 0 s",
+         inst=make("V15", [("D1", "D", "M", 300, "R1"), ("D2", "D", "M", 300, "R1")], runways=("R1", "R2"),
+                   max_sobt=250,
+                   utxot={("D1", "R1"): 600, ("D1", "R2"): 900, ("D2", "R1"): 600, ("D2", "R2"): 900}),
+         method="CADS-II", expect=dict(total_delay=0, runway_changes=1)),
 ]
 
 

@@ -61,11 +61,16 @@ def plot_timelines(inst: Instance, panels: dict[str, list[dict]], path: str | Pa
 
 
 def plot_sweep(df, x: str, ys: list[str], path: str | Path, xlabel: str = "", ylabel: str = "",
-               title: str = "", labels: dict | None = None, logy: bool = False) -> Path:
-    """Line plot of one or more result columns against a swept parameter."""
+               title: str = "", labels: dict | None = None, logy: bool = False,
+               bands: dict[str, tuple[str, str]] | None = None) -> Path:
+    """Line plot of one or more result columns against a swept parameter.
+    bands: {y: (lo_col, hi_col)} draws a shaded min-max band around line y."""
     fig, ax = plt.subplots(figsize=(6, 4))
     for y in ys:
-        ax.plot(df[x], df[y], marker="o", label=(labels or {}).get(y, y))
+        line, = ax.plot(df[x], df[y], marker="o", label=(labels or {}).get(y, y))
+        if bands and y in bands:
+            lo, hi = bands[y]
+            ax.fill_between(df[x], df[lo], df[hi], color=line.get_color(), alpha=0.15, lw=0)
     ax.set_xlabel(xlabel or x)
     ax.set_ylabel(ylabel)
     if logy:

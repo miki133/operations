@@ -1,6 +1,7 @@
-gurobipy==14.0.0
-highspy==1.16.1
-matplotlib==3.11.2
-numpy==2.5.5
-openpyxl==3.1.5
-pandas==3.1.2
+# Python >= 3.11. Tested with Python 3.14 and the versions in the comments.
+gurobipy>=11      # tested 14.0.0
+highspy>=1.7      # tested 1.16.1
+numpy>=1.26       # tested 2.5.5
+pandas>=2.1       # tested 3.1.2
+openpyxl>=3.1     # tested 3.1.5
+matplotlib>=3.8   # tested 3.11.2

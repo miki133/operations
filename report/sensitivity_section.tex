@@ -1,0 +1,113 @@
+% Sensitivity analysis section (included by main.tex).
+% Generated figures: ../results/sensitivity/*.png ; numbers: tables/sensitivity.tex (Appendix A).
+
+\newcommand{\pending}[1]{\par\noindent\fbox{\parbox{0.97\linewidth}{\small\textcolor{red}{\textbf{Pending (Gurobi run):}} #1}}\par}
+
+\subsection{Set-up}
+The paper only publishes seven instances, so we generate random instances in the style of its Table~2
+(\texttt{src/generator.py}) and vary one parameter at a time around a base case.
+\begin{itemize}
+  \item \textbf{Base case.} One mixed runway; $N=10$ aircraft, half arrivals and half departures. The aircraft
+        appear on average once per minute (exponential inter-arrival times). Wake mix 18\% S, 58\% M, 11\% L and
+        13\% H, the average of the paper's Table~2. Further: $\mps=2$, $Del_a=Del_d=500$\,s, Table~1 as printed,
+        and $\Dmax=\max d_{ij}$.
+  \item \textbf{Seeds.} Every setting is solved for 5 random seeds. Figures show the mean, with a band from the
+        minimum to the maximum over the seeds. Improvements are computed per seed, then averaged.
+  \item \textbf{Solver.} All sensitivity runs use HiGHS, so that solve times are comparable. Of the 145
+        optimisation runs, 124 were solved to optimality and 21 were proven infeasible; all schedules passed the
+        independent checker.
+  \item \textbf{Infeasible runs.} Instances that are infeasible under the maximum-delay limit are excluded from
+        the means; Appendix~\ref{app:sens} lists how many seeds were feasible for every setting.
+\end{itemize}
+
+\subsection{Maximum position shift}
+Figure~\ref{fig:sens-mps} shows the effect of $\mps$. With $\mps=0$ the order is fixed and CADS equals FCFS.
+Allowing a single position of shift already removes 16.7\% of the delay. Further increases help less and less:
+21.2\% at $\mps=2$, 22.6\% at $\mps=3$ and 23.1\% at $\mps=4$. Solve time grows by a factor of 3 to 7 per extra
+position, from 0.15\,s at $\mps=1$ to 8.4\,s at $\mps=4$ (mean), because the number of separation constraints
+grows with the square of the window width. In practice $\mps=2$ gives most of the benefit at a small cost, and it
+also keeps the change to the controllers' sequence small. This matches the paper's choice of $\mps\in\{2,3,4\}$.
+
+\begin{figure}[ht]\centering
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{sensitivity/mps_total_delay.png}
+  \caption{Total delay}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{sensitivity/mps_runtime.png}
+  \caption{Solve time (log scale)}\end{subfigure}
+\caption{Sensitivity to the maximum position shift $\mps$ (base case, 5 seeds).}\label{fig:sens-mps}
+\end{figure}
+
+\subsection{Traffic density}
+Figure~\ref{fig:sens-density} varies the average traffic from 0.5 to 2.5 operations per minute. Delay rises
+steeply with density for both methods. It levels off at high density because the 10 aircraft then arrive almost
+at once, so the delay is set by the chain of separations rather than by the gaps between estimated times.
+The relative gain of CADS is \emph{not} largest in the densest traffic:
+\begin{itemize}
+  \item at low density (15.5\% at 0.5/min) there are few conflicts to resolve;
+  \item it peaks at moderate density (21.2\% at 1/min);
+  \item it falls again in dense traffic (12.4\% at 2.5/min). The 500\,s delay limit and the position-shift limit
+        then constrain the sequence, and at 2.5/min two of the five instances are even infeasible.
+\end{itemize}
+The paper's peak instances (about 0.9--1.2 operations per minute) lie close to where CADS helps most.
+
+\begin{figure}[ht]\centering
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{sensitivity/density_total_delay.png}
+  \caption{Total delay}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{sensitivity/density_improvement.png}
+  \caption{Improvement of CADS over FCFS}\end{subfigure}
+\caption{Sensitivity to traffic density (base case otherwise, 5 seeds).}\label{fig:sens-density}
+\end{figure}
+
+\subsection{Separation level and fleet mix}
+\paragraph{Separation scale.} Multiplying all of Table~1 by a factor from 0.8 to 1.5 represents stricter or more
+relaxed separation standards (for example a move towards RECAT-style reduced separations).
+Figure~\ref{fig:sens-sep} shows the results.
+\begin{itemize}
+  \item Total delay grows faster than the separations themselves: FCFS goes from 930 to 3041\,s, a factor 3.3,
+        for separations that are 1.9 times larger. A longer gap delays every aircraft behind it.
+  \item The relative gain of CADS stays between 17\% and 22\%.
+  \item Feasibility is the real limit: at 1.25 times the table one instance is infeasible, and at 1.5 times
+        four out of five.
+\end{itemize}
+Smaller separation values benefit capacity directly, and CADS keeps its relative advantage on top of that.
+
+\paragraph{Share of Heavy aircraft.} Varying the Heavy share from 0 to 50\% changes the total delay surprisingly
+little. A Heavy is expensive to follow (a Small arrival needs 174\,s behind a Heavy arrival), but it is cheap to
+place \emph{behind} other aircraft (69\,s behind a Small). The improvement drops slightly, from 22.7\% to 18.1\%;
+with 5 seeds this trend is of the same size as the spread between seeds (Figure~\ref{fig:sens-sep}b).
+
+\begin{figure}[ht]\centering
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{sensitivity/sep_scale_total_delay.png}
+  \caption{Separation scale: total delay}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{sensitivity/heavy_improvement.png}
+  \caption{Heavy share: improvement over FCFS}\end{subfigure}
+\caption{Sensitivity to the separation level and to the share of Heavy aircraft (5 seeds).}\label{fig:sens-sep}
+\end{figure}
+
+\subsection{Maximum delay}
+The maximum delay $Del$ is a hard constraint, and with it the model can become infeasible. FCFS has no such limit.
+This sweep uses busier traffic (1.5 operations per minute), so that the limit matters. Figure~\ref{fig:sens-del}
+shows the results.
+\begin{itemize}
+  \item With $Del\le200$\,s no instance is feasible, and with 300\,s only one of five.
+  \item From 500\,s upward all instances are feasible, and the optimum no longer changes (1673\,s on average). The
+        limit is then not binding.
+\end{itemize}
+$Del$ therefore acts as a feasibility threshold rather than a trade-off parameter. A practical scheduler would
+need a soft version of the limit (a penalty) or a fallback when the model is infeasible, which the paper does
+not discuss.
+
+\begin{figure}[ht]\centering
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{sensitivity/max_delay_feasible.png}
+  \caption{Share of feasible instances}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{sensitivity/max_delay_total_delay.png}
+  \caption{Total delay of feasible instances}\end{subfigure}
+\caption{Sensitivity to the maximum delay $Del_a=Del_d$ (1.5 operations/min, 5 seeds).}\label{fig:sens-del}
+\end{figure}
+
+\subsection{Multi-runway effects and scalability}
+\pending{Sweeps \texttt{dst} (staggered separation 0--120\,s on two runways: from independent to correlated
+operation), \texttt{taxi\_weight} (CADS-II trade-off between runway delay and taxi-out time) and \texttt{n}
+(solve time versus the number of aircraft, 6--16). Run with
+\texttt{python -m experiments.sensitivity dst taxi\_weight n --n 10 --seeds 0 1 2 3 4}, then
+\texttt{python report/make\_report\_assets.py}, and add the figures \texttt{dst\_total\_delay.png},
+\texttt{taxi\_weight\_tradeoff.png} and \texttt{n\_runtime.png} here.}

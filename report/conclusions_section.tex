@@ -1,0 +1,64 @@
+% Conclusions section (included by main.tex).
+
+We implemented the CADS and CADS-II models of Xia et al.~\cite{xia2026}, verified them with 20 hand-checked
+cases and an independent checker, and validated them against the paper's instance~5.
+
+\paragraph{Reproduction.} Once three inputs that the paper leaves unclear are calibrated, the model reproduces
+every published CADS optimum we have solved:
+\begin{itemize}
+  \item single runway: 2931, 2891 and 2804\,s;
+  \item ZPPP: 441\,s;
+  \item ZUTF: 55\,s;
+  \item ZUUU: 825 and 764\,s.
+\end{itemize}
+The formulation as printed, however, contains two flaws, each shown with a verification case:
+\begin{enumerate}
+  \item The separation indicator with slot $p-1$ separates only adjacent aircraft. This allows separation
+        violations on multi-runway systems (V8b), and on a single runway whenever the separation table breaks
+        the triangle inequality, which Table~1 itself does (V13b). Using slot $p-\mu$ fixes both.
+  \item $\Dmax=172$\,s is smaller than the largest separation (174\,s), so the ``switched-off'' constraint
+        still adds 4\,s of delay between aircraft on independent runways (V12b). The fix is
+        $\Dmax=\max d_{ij}$.
+\end{enumerate}
+The paper also has several notation errors (Table~\ref{tab:interp}), and its Table~1 differs from the values
+used in its own figures.
+
+\paragraph{Usability.} The model has clear strengths.
+\begin{itemize}
+  \item One formulation covers single, independent and correlated runway operation, and runway layouts (e.g.\
+        departures only) are set with parameters only. We confirmed this flexibility for one, two and three
+        runways.
+  \item It returns proven optimal schedules. On a single runway it cuts total delay by 12--23\% compared with
+        FCFS on generated instances. On the paper's instance~5 the gain ranges from 16\% (single runway) to
+        84\% (ZUTF), because on several runways CADS can also move aircraft between runways.
+  \item $\mps$ is an intuitive control: most of the benefit is reached at $\mps=2$, which keeps the sequence
+        close to what controllers expect.
+  \item Written to a named LP file, the model is transparent and can be solved by any MILP solver.
+\end{itemize}
+
+\paragraph{Limitations.}
+\begin{itemize}
+  \item \textbf{Scalability.} The position-slot formulation has $O(N^4|R|^2)$ separation constraints of big-M
+        type, which typically give weak LP relaxations. Instance~5 with 12 aircraft already needs up to
+        19\,540 constraints on three runways, and solve time grows by a factor of 3 to 7 per extra position of
+        shift. A real-time scheduler for a busy hub would need a rolling horizon (the paper mentions one but does
+        not specify it) or a stronger formulation.
+  \item \textbf{Hard maximum delay.} The model becomes infeasible rather than degrading gracefully when traffic is
+        too dense for $Del$; a penalty would be more practical.
+  \item \textbf{Static and deterministic.} All ETAs and ETDs are assumed known and fixed; uncertainty,
+        missed approaches and priority flights are not modelled.
+  \item \textbf{No load balancing.} Minimising total delay can send most traffic to one runway; the paper notes
+        this itself.
+  \item \textbf{Our reproduction.} The CADS-II results use synthetic taxi times and can only be compared
+        qualitatively. The ZUUU data are partly assumed.
+\end{itemize}
+
+\paragraph{Recommendations.} Anyone using this formulation should
+(i) use the indicator $y_{i,p}+y_{j,p-\mu}-1$;
+(ii) set $\Dmax=\max_{i,j}d_{ij}$;
+(iii) check the separation table for the triangle inequality, or keep the $\mu$ look-back; and
+(iv) check every schedule with an independent checker, as we did. Small errors in big-M constraints produce
+schedules that look optimal but are either infeasible or sub-optimal.
+
+\textcolor{red}{[Pending: conclusions on correlated runways (dst), the CADS-II trade-off and scalability in N,
+once the Gurobi runs are done.]}

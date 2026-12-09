@@ -1,0 +1,37 @@
+\ Model V13a_CADS
+\ 15 variables, 23 constraints, objective constant 0.0
+Minimize
+ obj: + 1 t_p1 + 1 t_p2 + 1 t_p3 - 300 ya_A1_p1 - 300 ya_A1_p2 - 300 ya_A1_p3
+   - 301 yd_D1_p1 - 301 yd_D1_p2 - 301 yd_D1_p3 - 302 ya_A2_p1 - 302 ya_A2_p2 - 302 ya_A2_p3
+Subject To
+ count_arr: + 1 ya_A1_p1 + 1 ya_A1_p2 + 1 ya_A1_p3 + 1 ya_A2_p1 + 1 ya_A2_p2 + 1 ya_A2_p3 = 2
+ count_dep: + 1 yd_D1_p1 + 1 yd_D1_p2 + 1 yd_D1_p3 = 1
+ one_slot_A1: + 1 ya_A1_p1 + 1 ya_A1_p2 + 1 ya_A1_p3 = 1
+ one_slot_D1: + 1 yd_D1_p1 + 1 yd_D1_p2 + 1 yd_D1_p3 = 1
+ one_slot_A2: + 1 ya_A2_p1 + 1 ya_A2_p2 + 1 ya_A2_p3 = 1
+ one_ac_p1: + 1 ya_A1_p1 + 1 yd_D1_p1 + 1 ya_A2_p1 = 1
+ one_ac_p2: + 1 ya_A1_p2 + 1 yd_D1_p2 + 1 ya_A2_p2 = 1
+ one_ac_p3: + 1 ya_A1_p3 + 1 yd_D1_p3 + 1 ya_A2_p3 = 1
+ rwy_A1: + 1 psia_A1_R1 - 1 ya_A1_p1 - 1 ya_A1_p2 - 1 ya_A1_p3 = 0
+ rwy_D1: + 1 psid_D1_R1 - 1 yd_D1_p1 - 1 yd_D1_p2 - 1 yd_D1_p3 = 0
+ rwy_A2: + 1 psia_A2_R1 - 1 ya_A2_p1 - 1 ya_A2_p2 - 1 ya_A2_p3 = 0
+ earliest_p1: + 1 t_p1 - 300 ya_A1_p1 - 301 yd_D1_p1 - 302 ya_A2_p1 >= 0
+ latest_p1: + 1 t_p1 - 800 ya_A1_p1 - 801 yd_D1_p1 - 802 ya_A2_p1 <= 0
+ earliest_p2: + 1 t_p2 - 300 ya_A1_p2 - 301 yd_D1_p2 - 302 ya_A2_p2 >= 0
+ latest_p2: + 1 t_p2 - 800 ya_A1_p2 - 801 yd_D1_p2 - 802 ya_A2_p2 <= 0
+ earliest_p3: + 1 t_p3 - 300 ya_A1_p3 - 301 yd_D1_p3 - 302 ya_A2_p3 >= 0
+ latest_p3: + 1 t_p3 - 800 ya_A1_p3 - 801 yd_D1_p3 - 802 ya_A2_p3 <= 0
+ max_shift_A1: + 1 ya_A1_p1 = 1
+ max_shift_D1: + 1 yd_D1_p2 = 1
+ max_shift_A2: + 1 ya_A2_p3 = 1
+ sep_AD_p2_q1_D1_A1: + 1 t_p2 - 1 t_p1 - 60 yd_D1_p2 - 60 ya_A1_p1 >= -60
+ sep_DA_p3_q2_A2_D1: + 1 t_p3 - 1 t_p2 - 112 ya_A2_p3 - 112 yd_D1_p2 >= -112
+ sep_AA_p3_q1_A2_A1: + 1 t_p3 - 1 t_p1 - 174 ya_A2_p3 - 174 ya_A1_p1 >= -174
+Bounds
+ 0 <= t_p1 <= 802
+ 0 <= t_p2 <= 802
+ 0 <= t_p3 <= 802
+Binaries
+ ya_A1_p1 ya_A1_p2 ya_A1_p3 psia_A1_R1 yd_D1_p1 yd_D1_p2 yd_D1_p3 psid_D1_R1
+ ya_A2_p1 ya_A2_p2 ya_A2_p3 psia_A2_R1
+End

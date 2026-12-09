@@ -128,14 +128,16 @@ def main():
                     utxot=synthetic_utxot(fl, rw, ad, seed=2), **common)
     print("wrote", save_instance(inst, "instance5_ZUTF"))
 
-    # ZUUU: R02R mixed, R02L departures only; correlated runways, staggered separation 58 s
+    # ZUUU: R02R mixed, R02L departures only; correlated runways, staggered separation 58 s between
+    # DEPARTURES only (Fig. 10a shows arrival/departure pairs on different runways closer than 58 s).
+    # With the Fig. 5 flight data this reproduces the published CADS optimum (825 s at mps = 2).
     rw = ["R02R", "R02L"]
     aa = {"R02R": True, "R02L": False}
     ad = {"R02R": True, "R02L": True}
     plan = {i: ("R02R" if o == "A" else "R02L") for i, o, _, _ in SINGLE}
     fl = flights(SINGLE, plan)
     inst = Instance(name="instance5_ZUUU", flights=fl, runways=rw, allow_arr=aa, allow_dep=ad,
-                    dst={(a, b): 58.0 for a in OPS for b in OPS},
+                    dst={(a, b): (58.0 if (a, b) == ("D", "D") else 0.0) for a in OPS for b in OPS},
                     utxot=synthetic_utxot(fl, rw, ad, seed=3), **common)
     print("wrote", save_instance(inst, "instance5_ZUUU"))
     print("wrote", SEPARATION_FILE)

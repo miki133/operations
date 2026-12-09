@@ -1,0 +1,13 @@
+single FCFS    mps=   heuristic  delay=3471.0 paper=3471 t=0.0s  MATCH
+single CADS    mps=2  optimal    delay=2931.0 paper=2931 t=1.549s  MATCH
+ZPPP   FCFS    mps=   heuristic  delay=547.0 paper=547 t=0.0s  MATCH
+ZPPP   CADS    mps=2  optimal    delay=441.0 paper=441 t=298.747s  MATCH
+ZPPP   CADS-II mps=2  optimal    delay=520.0 paper=472 t=222.454s  qualitative only (synthetic UTXOT)
+ZUTF   FCFS    mps=   heuristic  delay=335.0 paper=335 t=0.0s  MATCH
+ZUTF   CADS    mps=2  optimal    delay=55.0 paper=55 t=28.88s  MATCH
+ZUTF   CADS-II mps=2  optimal    delay=55.0 paper=85 t=21.404s  qualitative only (synthetic UTXOT)
+ZUUU   FCFS    mps=   heuristic  delay=1856.0 paper=2236 t=0.0s  DIFFERENT
+ZUUU   CADS    mps=2  optimal    delay=1667.0 paper=825 t=44.424s  DIFFERENT
+ZUUU   CADS-II mps=2  optimal    delay=1667.0 paper=825 t=15.074s  qualitative only (synthetic UTXOT)
+
+-> C:\Users\miki\Desktop\operations\results\validation\validation_summary.xlsx

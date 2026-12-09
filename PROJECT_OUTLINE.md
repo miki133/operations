@@ -77,7 +77,11 @@ The paper's notation has a few problems that we must resolve and justify:
 2. **Eqs. 14–17:** the slot indicator uses `p−1`, but the time uses `t_{p−μ}`, `μ ∈ [1,p]`.
    - Decide whether the indicator should read `p−μ`.
    - Test both readings in verification.
-3. **`D_max = 172`** while Table 1 contains 174 s (Heavy→Small arrival). Test whether this breaks the "inactive constraint" relaxation, and use `D_max = max(d_ij)` if it does.
+3. **`D_max = 172` is a second flaw in the paper.** Table 1 contains 174 s (Heavy→Small arrival). When those two
+   aircraft use *different* runways, the constraint only relaxes to `2·174 − 2·172 = 4 s` instead of ≤ 0.
+   - V12b reproduces the spurious 4 s delay; V12a shows that `D_max = max d_ij = 174` gives the correct 0 s.
+   - Use 172 only to reproduce the paper's numbers (instance files).
+   - Everywhere else use `max d_ij`: the generator and verification already do.
 4. **Eq. 13:** the index range is garbled. Implement as `Σ_{ρ = pos_f − mps}^{pos_f + mps} (ya[f,ρ] + yd[f,ρ]) = 1`, clipped to `[1, N]`.
 5. **Fig. 7** is a duplicate of Fig. 5, so the ZUUU timeline figure is not available for validation.
 6. **Eq. 1 (taxi cost):** as printed, `W = UTXOT_r − UTXOT_i − MaxSOBT` would reward staying on a *far*
@@ -93,7 +97,17 @@ The paper's notation has a few problems that we must resolve and justify:
 
 ### Implementation status (9 Dec 2026)
 - Done: data files, model, LP writer, Gurobi/HiGHS solving, FCFS, checker, plots, all experiment scripts.
-- Verification: **12/12 cases pass**, including V8b, which shows that the literal `p−1` reading breaks separation.
+- Verification: **20/20 cases pass**. Two of them demonstrate flaws in the paper:
+  - V8b and V13b: the literal `p−1` reading breaks separation.
+  - V12b: `D_max = 172` adds a spurious 4 s delay.
+- **Calibration vs. validation (say this explicitly in the report):** some inputs were *fitted* so that the
+  FCFS numbers match. The FCFS matches are therefore calibration, not evidence. The fitted inputs are:
+  - the as-used separation table (decision 7)
+  - the ZPPP runway plan (decision 8)
+  - the ZUUU departures-only staggered separation (decision 9)
+
+  The real validation is that **CADS then matches the published optima without any further tuning**: 2931/2891/2804, 441 and 55 s.
+  ZUUU is weaker evidence: its flight data and `dst` rule are assumptions, so call it "consistent with the paper", not "validated".
 - Validation:
 
   | Case | Result |
@@ -101,8 +115,18 @@ The paper's notation has a few problems that we must resolve and justify:
   | Single runway, FCFS | 3471 s, matches |
   | Single runway, CADS, `mps` 2/3/4 | 2931/2891/2804 s, all match |
   | ZPPP, FCFS / CADS | 547 / 441 s, both match |
-  | ZUTF, FCFS | 335 s, matches |
-  | ZPPP, CADS-II | 520 s (paper 472; we use synthetic UTXOT) |
+  | ZUTF, FCFS / CADS (`mps` 2) | 335 / 55 s, both match |
+  | ZUUU, CADS, `mps` 2/3/4 | 825/764/764 s, all match (with assumptions 9) |
+  | ZUUU, FCFS | 825 s vs paper 2236 s (the paper's FCFS runway plan for ZUUU is unknown) |
+  | ZPPP / ZUTF, CADS-II | 520 / 55 s vs paper 472 / 85 s (we use synthetic UTXOT) |
+  | Not yet run | ZPPP and ZUTF at `mps` 3/4; wait for the Gurobi academic licence (HiGHS is slow) |
+- Sensitivity: scripts for all 8 sweeps are ready, but only a smoke test has run (the `mps` sweep, N = 8, one seed).
+  After the academic licence, run every sweep with 3–5 seeds and report the mean and spread.
+
+9. **ZUUU assumptions:**
+   - The 58 s staggered separation applies **only between departures**. Fig. 10a shows arrival/departure pairs on the two runways closer than 58 s.
+   - The flight data is the same as Fig. 5. The paper doesn't print ZUUU's data, because Fig. 7 duplicates Fig. 5.
+   - With both assumptions, every CADS value matches the paper.
 
 ---
 
@@ -157,9 +181,16 @@ Each test case targets one constraint and has an answer we can work out by hand.
 | V5 | Arrival-only runway closed via Eq. 10 | no arrival is ever assigned to it |
 | V6 | `mps = 0` | solution equals FCFS order |
 | V7 | ETAs packed so delay must exceed `Del` | model reports **infeasible** |
-| V8 | 3 aircraft A→B→C where `d_AB + d_BC < d_AC` | checks whether the triangle inequality / μ look-back is enforced |
+| V8a/b | H, S arrivals on R1 with a departure on R2 between them | 69 s with the `p−μ` reading; the `p−1` reading lets them land 0 s apart (checker flags it) |
 | V9 | CADS-II with very high taxi cost | no departure changes runway |
 | V10 | CADS-II with zero taxi cost | same objective as CADS |
+| V11 | Small arrival then Medium departure | 60 s (arrival→departure separation) |
+| V12a/b | H then S arrival on 2 independent runways, `mps = 0` | 0 s with `D_max = 174`; spurious 4 s with the paper's 172 |
+| V13a/b | H arr → M dep → S arr, 1 runway (Table 1 breaks the triangle inequality: 60 + 112 < 174) | 231 s with μ look-back; `p−1` gives 229 s and violates H→S |
+| V14a/b/c | 3 runways: independent / correlated (`dst = 30`) / ZUTF-style closures | 0 / 90 / 0 s |
+| V15 | CADS-II with MaxSOBT = 250 (W = 50 < 60 s delay) | one departure switches runway, 0 s |
+
+Status: implemented in `experiments/verification.py`; all 20 pass.
 
 Every case should also pass `checks.py`, and we inspect its `.lp` file by hand at least once.
 

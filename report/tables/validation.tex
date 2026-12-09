@@ -1,0 +1,34 @@
+\begin{tabular}{llcrrlrl}
+\toprule
+Airport & Method & $mps$ & Paper [s] & Ours [s] & Solver & Time [s] & Outcome\\
+\midrule
+Single & FCFS &  & 3\,471 & 3\,471 &  &  & match (calibrated)\\
+Single & CADS & 2 & 2\,931 & 2\,931 & gurobi & 1.5 & match\\
+Single & CADS & 3 & 2\,891 & 2\,891 & highs & 63.6 & match\\
+Single & CADS & 4 & 2\,804 & 2\,804 & highs & 134.8 & match\\
+\midrule
+ZPPP & FCFS &  & 547 & 547 &  &  & match (calibrated)\\
+ZPPP & CADS & 2 & 441 & 441 & highs & 298.7 & match\\
+ZPPP & CADS & 3 & 427 & -- &  &  & \textit{pending (Gurobi run)}\\
+ZPPP & CADS & 4 & 427 & -- &  &  & \textit{pending (Gurobi run)}\\
+ZPPP & CADS-II & 2 & 472 & 520 & highs & 222.5 & synthetic UTXOT\\
+ZPPP & CADS-II & 3 & 472 & -- &  &  & \textit{pending (Gurobi run)}\\
+ZPPP & CADS-II & 4 & 472 & -- &  &  & \textit{pending (Gurobi run)}\\
+\midrule
+ZUTF & FCFS &  & 335 & 335 &  &  & match (calibrated)\\
+ZUTF & CADS & 2 & 55 & 55 & highs & 28.9 & match\\
+ZUTF & CADS & 3 & 55 & -- &  &  & \textit{pending (Gurobi run)}\\
+ZUTF & CADS & 4 & 55 & -- &  &  & \textit{pending (Gurobi run)}\\
+ZUTF & CADS-II & 2 & 85 & 55 & highs & 21.4 & synthetic UTXOT\\
+ZUTF & CADS-II & 3 & 85 & -- &  &  & \textit{pending (Gurobi run)}\\
+ZUTF & CADS-II & 4 & 85 & -- &  &  & \textit{pending (Gurobi run)}\\
+\midrule
+ZUUU & FCFS &  & 2\,236 & 825 &  &  & differs (plan unknown)\\
+ZUUU & CADS & 2 & 825 & 825 & highs & 5.3 & match\\
+ZUUU & CADS & 3 & 764 & 764 & highs & 18.5 & match\\
+ZUUU & CADS & 4 & 764 & 764 & highs & 64.2 & match\\
+ZUUU & CADS-II & 2 & 825 & 825 & highs & 4.2 & synthetic UTXOT\\
+ZUUU & CADS-II & 3 & 764 & 764 & highs & 26.5 & synthetic UTXOT\\
+ZUUU & CADS-II & 4 & 764 & 764 & highs & 64.5 & synthetic UTXOT\\
+\bottomrule
+\end{tabular}
